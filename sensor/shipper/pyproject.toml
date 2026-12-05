@@ -12,7 +12,7 @@ license = { text = "MIT" }
 # numpy is held at 2.3.x on purpose: numpy 2.4 raised the x86 wheel baseline to
 # x86-64-v2 (SSE4.2/POPCNT), which the sensor host's Core 2 Duo does not have.
 dependencies = [
-    "httpx==0.28.1",
+    "httpx==0.29.0",
     "joblib==1.6.0",
     "numpy==2.3.5",
     "scikit-learn==1.9.1",
