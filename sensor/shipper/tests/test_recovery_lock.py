@@ -6,7 +6,6 @@ import json
 import os
 import stat
 import threading
-import time
 from pathlib import Path
 
 import pytest
@@ -43,11 +42,16 @@ def test_waiter_acquires_once_the_holder_releases(tmp_path):
     thread = threading.Thread(target=holder, daemon=True)
     thread.start()
     assert entered.wait(10)
-    threading.Timer(0.3, release.set).start()
-    started = time.monotonic()
-    with rl.recovery_lock(tmp_path, timeout=10):  # blocks, retries, then gets it
-        waited = time.monotonic() - started
-    assert waited >= 0.2  # it really did wait for the holder
+    timer = threading.Timer(0.3, release.set)
+    timer.daemon = True
+    timer.start()
+    try:
+        with rl.recovery_lock(tmp_path, timeout=10):  # blocks, retries, then gets it
+            # mutual exclusion: the holder let go before this waiter was admitted
+            assert release.is_set()
+    finally:
+        timer.cancel()
+        release.set()
     assert done.wait(10)
     thread.join(10)
 

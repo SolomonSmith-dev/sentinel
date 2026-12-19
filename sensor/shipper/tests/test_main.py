@@ -140,9 +140,11 @@ def test_the_next_interval_recovers_after_a_failed_tick(env, monkeypatch):
         calls.append(now)
         if len(calls) == 1:
             raise RuntimeError("transient")
-        res = real_tick(self, now)
-        signal.raise_signal(signal.SIGTERM)  # stop after the successful interval
-        return res
+        try:
+            return real_tick(self, now)
+        finally:
+            if len(calls) >= 2:  # stop after the second interval, even if it failed (no endless retry)
+                signal.raise_signal(signal.SIGTERM)
 
     monkeypatch.setattr(Pipeline, "tick", flaky)
     with respx.mock() as router:
@@ -161,6 +163,7 @@ def test_ml_on_without_a_model_still_runs_rules_and_ships(env, monkeypatch, capl
     assert "no model yet" in caplog.text
     body = json.loads(gzip.decompress(route.calls.last.request.content))
     assert body["windows"][0]["score"] is None  # null until a model is trained
+    assert [a["type"] for a in body["alerts"]] == ["new_device"]  # the rules ran
 
 
 @pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGINT])  # `docker stop`, and Ctrl-C
