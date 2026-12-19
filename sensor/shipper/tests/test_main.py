@@ -48,8 +48,9 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("SENTINEL_GEO_DB", str(FIXTURES / "ip2country-v4.tsv"))
     monkeypatch.setenv("SENTINEL_OUI_DB", str(FIXTURES / "oui.csv"))
     # write_handshake reads /proc, which only Linux has. The handshake has its own tests.
-    monkeypatch.setattr(main_mod, "write_handshake", lambda state_dir: None)
-    return {"windows": windows, "state": tmp_path / "state"}
+    handshakes: list = []
+    monkeypatch.setattr(main_mod, "write_handshake", handshakes.append)
+    return {"windows": windows, "state": tmp_path / "state", "handshakes": handshakes}
 
 
 def seed_minute(windows, start=T0):
@@ -72,7 +73,9 @@ def test_bad_retrain_time_refuses_to_start(env, monkeypatch, capsys):
     assert "bad HH:MM" in capsys.readouterr().err
 
 
-def test_once_ships_one_batch_and_empties_the_queue(env, caplog):
+def test_once_ships_one_batch_and_empties_the_queue(env, caplog, monkeypatch):
+    wan_ip = "203.0.113.9"
+    monkeypatch.setenv("SENTINEL_WAN_IP", wan_ip)
     seed_minute(env["windows"])
     with caplog.at_level(logging.INFO), respx.mock(assert_all_called=True) as router:
         route = router.post(INGEST).mock(return_value=httpx.Response(200, json={"status": "ok"}))
@@ -91,9 +94,12 @@ def test_once_ships_one_batch_and_empties_the_queue(env, caplog):
     assert not list(env["windows"].glob("*.ndjson"))  # inputs removed once the batch is durable
     # the privacy contract: no raw MAC, IP, token or salt in what left the process
     assert b"a4:83:e7" not in raw and b"192.168" not in raw
-    logged = caplog.text
-    assert TOKEN not in logged and SALT not in logged
-    assert "starting" in logged and "stopped" in logged
+    assert b"142.250.72.14" not in raw  # not even the remote endpoint: only country codes leave
+    for secret in (TOKEN, SALT, wan_ip):
+        assert secret.encode() not in raw and secret not in request.content.decode("latin-1")
+        assert secret not in caplog.text
+    assert "starting" in caplog.text and "stopped" in caplog.text
+    assert env["handshakes"] == [env["state"]]  # the recovery handshake is written under the lock, once
 
 
 def test_unreachable_api_keeps_the_batch_for_the_next_run(env):
@@ -114,21 +120,58 @@ def test_a_failing_tick_is_logged_and_does_not_crash(env, monkeypatch, caplog):
         raise RuntimeError("tick exploded")
 
     monkeypatch.setattr(Pipeline, "tick", boom)
+    # a batch is already queued, so a drain that wrongly ran after the failed tick would send it
+    DiskQueue(env["state"]).put({"sensor_id": "sensor-01", "devices": [], "windows": [], "alerts": []}, now=1000.0)
     with caplog.at_level(logging.ERROR), respx.mock(assert_all_called=False) as router:
-        route = router.post(INGEST)
+        route = router.post(INGEST).mock(return_value=httpx.Response(200, json={"status": "ok"}))
         assert main_mod.main(["--once"]) == 0
-    assert route.call_count == 0  # a failed tick stops that interval's drain too
+    assert route.call_count == 0  # a failed tick skips that interval's drain too
+    assert len(DiskQueue(env["state"])) == 1  # and the queued batch is untouched
     assert "tick failed; will retry next interval" in caplog.text
 
 
-def test_sigterm_ends_the_loop_cleanly(env, monkeypatch, caplog):
+def test_the_next_interval_recovers_after_a_failed_tick(env, monkeypatch):
+    seed_minute(env["windows"])
+    monkeypatch.setenv("SENTINEL_INTERVAL_S", "0")
+    real_tick = Pipeline.tick
+    calls = []
+
+    def flaky(self, now=None):
+        calls.append(now)
+        if len(calls) == 1:
+            raise RuntimeError("transient")
+        res = real_tick(self, now)
+        signal.raise_signal(signal.SIGTERM)  # stop after the successful interval
+        return res
+
+    monkeypatch.setattr(Pipeline, "tick", flaky)
+    with respx.mock() as router:
+        route = router.post(INGEST).mock(return_value=httpx.Response(200, json={"status": "ok"}))
+        assert main_mod.main([]) == 0
+    assert len(calls) == 2 and route.call_count == 1
+    assert len(DiskQueue(env["state"])) == 0
+
+
+def test_ml_on_without_a_model_still_runs_rules_and_ships(env, monkeypatch, caplog):
+    monkeypatch.setenv("SENTINEL_ML", "on")  # skips the probe; there is no model.joblib yet
+    seed_minute(env["windows"])
+    with caplog.at_level(logging.INFO), respx.mock() as router:
+        route = router.post(INGEST).mock(return_value=httpx.Response(200, json={"status": "ok"}))
+        assert main_mod.main(["--once"]) == 0
+    assert "no model yet" in caplog.text
+    body = json.loads(gzip.decompress(route.calls.last.request.content))
+    assert body["windows"][0]["score"] is None  # null until a model is trained
+
+
+@pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGINT])  # `docker stop`, and Ctrl-C
+def test_a_stop_signal_ends_the_loop_cleanly(env, monkeypatch, caplog, sig):
     calls = []
     real_tick = Pipeline.tick
 
     def tick_then_terminate(self, now=None):
         calls.append(now)
         res = real_tick(self, now)
-        signal.raise_signal(signal.SIGTERM)  # what `docker stop` sends
+        signal.raise_signal(sig)
         return res
 
     monkeypatch.setattr(Pipeline, "tick", tick_then_terminate)

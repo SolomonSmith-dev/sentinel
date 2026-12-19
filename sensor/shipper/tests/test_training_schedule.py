@@ -53,6 +53,15 @@ def test_next_run_drops_seconds_and_microseconds():
     assert next_run(after, 3, 30) == datetime(2026, 1, 1, 3, 30)
 
 
+def test_next_run_rolls_over_mid_year_months():
+    assert next_run(datetime(2026, 1, 31, 4, 0), 3, 30) == datetime(2026, 2, 1, 3, 30)
+    assert next_run(datetime(2028, 2, 28, 4, 0), 3, 30) == datetime(2028, 2, 29, 3, 30)  # leap day
+
+
+def test_next_run_exactly_at_the_slot_is_tomorrow():
+    assert next_run(datetime(2026, 1, 1, 3, 30, 0, 0), 3, 30) == datetime(2026, 1, 2, 3, 30)
+
+
 def test_next_run_rolls_over_a_month_and_a_year():
     assert next_run(datetime(2026, 12, 31, 3, 31), 3, 30) == datetime(2027, 1, 1, 3, 30)
     assert next_run(datetime(2026, 12, 31, 23, 59), 0, 0) == datetime(2027, 1, 1, 0, 0)
@@ -66,9 +75,20 @@ def test_next_run_one_microsecond_before_is_the_same_day():
 # --- train_now -------------------------------------------------------------------
 
 def test_disabled_trainer_never_touches_state_or_model(state, tmp_path):
+    add_rows(state, MIN_TRAIN_ROWS + 20, NOW - 3 * 3600, step=45)  # plenty to train on if it were enabled
     t = trainer(state, tmp_path, enabled=False)
     assert t.train_now(now=NOW) is False and t.maybe_train(now=NOW) is False
+    assert t.scorer.model is None
     assert not (tmp_path / "model.joblib").exists() and FakeModel.trained_on == []
+
+
+def test_disabled_trainer_does_not_even_query_state(tmp_path):
+    class ExplodingState:
+        def __getattr__(self, name):
+            raise AssertionError(f"disabled trainer touched state.{name}")
+
+    t = Trainer(ExplodingState(), Scorer(None), tmp_path / "model.joblib", enabled=False)
+    assert t.train_now(now=NOW) is False and t.maybe_train(now=NOW) is False
 
 
 def test_no_features_at_all_does_not_train(state, tmp_path):
@@ -77,20 +97,54 @@ def test_no_features_at_all_does_not_train(state, tmp_path):
     assert t.scorer.model is None
 
 
-def test_span_just_under_two_hours_does_not_train(state, tmp_path):
-    add_rows(state, MIN_TRAIN_ROWS + 50, NOW - MIN_SPAN_S + 1, step=1)
-    # rows are 1 s apart, so the span is far under 2 h
-    assert state.feature_span_s() < MIN_SPAN_S
+def add_spanning(state, rows, span_s, start=None):
+    """`rows` feature rows whose first and last timestamps are exactly `span_s` apart."""
+    start = NOW - 3 * 3600 if start is None else start
+    state.add_features([(start, "dev-aaaaaa", ROW), (start + span_s, "dev-aaaaaa", ROW)])
+    add_rows(state, rows - 2, start + 1, step=1)
+    assert state.feature_span_s() == span_s
+
+
+def test_span_one_second_under_two_hours_does_not_train(state, tmp_path):
+    add_spanning(state, MIN_TRAIN_ROWS + 50, MIN_SPAN_S - 1)  # plenty of rows: only the span is short
     t = trainer(state, tmp_path)
     assert t.train_now(now=NOW) is False and FakeModel.trained_on == []
+    assert t.scorer.model is None
+
+
+def test_span_of_exactly_two_hours_trains(state, tmp_path):
+    add_spanning(state, MIN_TRAIN_ROWS + 50, MIN_SPAN_S)
+    t = trainer(state, tmp_path)
+    assert t.train_now(now=NOW) is True
+    assert FakeModel.trained_on == [MIN_TRAIN_ROWS + 50]
 
 
 def test_enough_span_but_too_few_rows_does_not_train(state, tmp_path):
-    add_rows(state, 2, NOW - MIN_SPAN_S - 10, step=MIN_SPAN_S + 10)  # span ok, 2 rows
-    assert state.feature_span_s() >= MIN_SPAN_S
+    add_spanning(state, MIN_TRAIN_ROWS - 1, MIN_SPAN_S + 10)  # one row short of the minimum
     t = trainer(state, tmp_path)
     assert t.train_now(now=NOW) is False
     assert t.scorer.model is None and not (tmp_path / "model.joblib").exists()
+
+
+def test_exactly_the_minimum_rows_trains(state, tmp_path):
+    add_spanning(state, MIN_TRAIN_ROWS, MIN_SPAN_S + 10)
+    t = trainer(state, tmp_path)
+    assert t.train_now(now=NOW) is True and FakeModel.trained_on == [MIN_TRAIN_ROWS]
+
+
+def test_a_failed_fit_keeps_the_previous_model(state, tmp_path, monkeypatch):
+    add_spanning(state, MIN_TRAIN_ROWS + 10, MIN_SPAN_S + 10)
+
+    def broken(cls, rows, now):
+        raise ValueError("fit failed")
+
+    monkeypatch.setattr(FakeModel, "train", classmethod(broken))
+    t = trainer(state, tmp_path)
+    old = object()
+    t.scorer.model = old
+    with pytest.raises(ValueError):
+        t.train_now(now=NOW)
+    assert t.scorer.model is old and not (tmp_path / "model.joblib").exists()
 
 
 def test_training_saves_sets_the_scorer_model_and_passes_now(state, tmp_path):
@@ -204,5 +258,9 @@ def test_nightly_result_is_what_train_now_returns(state, tmp_path, monkeypatch):
     counting(monkeypatch, result=False)  # not enough data tonight
     t = trainer(state, tmp_path, hh=3, mm=30)
     t.scorer.model = object()
+    calls = counting(monkeypatch, result=False)
     t.maybe_train(now=local_ts(2026, 1, 10, 1, 0))
     assert t.maybe_train(now=local_ts(2026, 1, 10, 3, 30)) is False
+    assert len(calls) == 1
+    assert t.maybe_train(now=local_ts(2026, 1, 10, 3, 31)) is False  # a failed night still moves on to tomorrow
+    assert len(calls) == 1

@@ -25,6 +25,13 @@ const streamOf = (...chunks: Uint8Array[]) =>
 const bytes = (n: number, fill = 1) => new Uint8Array(n).fill(fill);
 
 describe("errorResponse", () => {
+  it("works without extra headers", async () => {
+    const res = errorResponse(400, "bad_request", "nope");
+    expect(res.status).toBe(400);
+    expect(res.headers.get("content-type")).toBe("application/json; charset=utf-8");
+    expect(await res.json()).toEqual({ error: "bad_request", message: "nope" });
+  });
+
   it("returns a JSON error body with the status and merged headers", async () => {
     const res = errorResponse(429, "rate_limited", "slow down", { "retry-after": "30" });
     expect(res.status).toBe(429);
@@ -137,6 +144,7 @@ describe("conditional and jsonWithEtag", () => {
   it("serves 200 with an ETag and the shared read headers when the client has nothing", async () => {
     const res = await jsonWithEtag(new Request(url), { a: 1 });
     expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toBe(READ_HEADERS["content-type"]);
     expect(res.headers.get("cache-control")).toBe(READ_HEADERS["cache-control"]);
     expect(res.headers.get("etag")).toMatch(/^"[0-9a-f]{32}"$/);
     expect(await res.json()).toEqual({ a: 1 });
@@ -183,8 +191,9 @@ describe("intParam", () => {
     expect(intParam("NaN", 50, 1, 100)).toBe(50);
   });
 
-  it("truncates decimals toward zero", () => {
+  it("truncates decimals toward zero, for negatives too", () => {
     expect(intParam("7.9", 50, 1, 100)).toBe(7);
+    expect(intParam("-7.9", 0, -100, 100)).toBe(-7); // Math.floor would give -8
   });
 
   it("clamps to the min and the max", () => {
@@ -215,10 +224,13 @@ describe("withSecurityHeaders", () => {
     expect(res.headers.get("x-frame-options")).toBe("DENY");
   });
 
-  it("works on a response whose headers are immutable", () => {
-    const frozen = Response.redirect("https://sentinel.test/", 302);
-    expect(() => withSecurityHeaders(frozen)).not.toThrow();
-    expect(withSecurityHeaders(frozen).headers.get("x-content-type-options")).toBe("nosniff");
+  it("works on a response whose headers are immutable, keeping its status and location", () => {
+    const frozen = Response.redirect("https://sentinel.test/next", 302);
+    expect(() => frozen.headers.set("x-test", "1")).toThrow(); // proves the headers really are immutable
+    const out = withSecurityHeaders(frozen);
+    expect(out.status).toBe(302);
+    expect(out.headers.get("location")).toBe("https://sentinel.test/next");
+    expect(out.headers.get("x-content-type-options")).toBe("nosniff");
   });
 
   it("forbids framing and plugins in the CSP", () => {

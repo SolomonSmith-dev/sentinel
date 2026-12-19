@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import logging
+import signal
 import subprocess
+import sys
 
 import pytest
 
@@ -40,10 +42,10 @@ def test_probe_that_cannot_start_reports_the_error_type_only(monkeypatch):
     assert "/secret/path" not in detail
 
 
-@pytest.mark.parametrize("rc,name", [(-4, "SIGILL"), (-9, "SIGKILL"), (-11, "SIGSEGV"), (-6, "SIGABRT")])
-def test_probe_killed_by_signal_is_named(monkeypatch, rc, name):
-    patch_run(monkeypatch, completed(rc))
-    assert mlmode.probe_ml() == (False, f"probe killed by {name}")
+@pytest.mark.parametrize("sig", [signal.SIGILL, signal.SIGKILL, signal.SIGSEGV, signal.SIGABRT])
+def test_probe_killed_by_signal_is_named(monkeypatch, sig):
+    patch_run(monkeypatch, completed(-int(sig)))  # subprocess reports death by signal N as returncode -N
+    assert mlmode.probe_ml() == (False, f"probe killed by {sig.name}")
 
 
 def test_probe_killed_by_unknown_signal_number(monkeypatch):
@@ -61,10 +63,14 @@ def test_probe_nonzero_exit_with_empty_stderr(monkeypatch):
     assert mlmode.probe_ml() == (False, "probe exited 3")
 
 
+def test_probe_nonzero_exit_with_no_stderr_at_all(monkeypatch):
+    patch_run(monkeypatch, subprocess.CompletedProcess(["x"], 5, b"", None))
+    assert mlmode.probe_ml() == (False, "probe exited 5")
+
+
 def test_probe_stderr_that_is_not_utf8_does_not_crash(monkeypatch):
     patch_run(monkeypatch, completed(2, b"bad \xff\xfe bytes"))
-    ok, detail = mlmode.probe_ml()
-    assert ok is False and detail.startswith("probe exited 2: bad ")
+    assert mlmode.probe_ml() == (False, "probe exited 2: bad \ufffd\ufffd bytes")
 
 
 def test_probe_runs_a_child_python_with_the_probe_code(monkeypatch):
@@ -76,6 +82,7 @@ def test_probe_runs_a_child_python_with_the_probe_code(monkeypatch):
 
     monkeypatch.setattr(mlmode.subprocess, "run", run)
     mlmode.probe_ml(timeout_s=7)
+    assert seen["cmd"][0] == sys.executable  # the same interpreter and wheels the shipper itself would use
     assert seen["cmd"][1] == "-c" and seen["cmd"][2] == mlmode.PROBE_CODE
     assert seen["kw"]["timeout"] == 7 and seen["kw"]["capture_output"] is True
 
@@ -88,10 +95,25 @@ def test_probe_code_imports_every_ml_dependency_and_fits():
 # --- SENTINEL_ML parsing -------------------------------------------------------------
 
 @pytest.mark.parametrize("raw,expected", [
-    ("", "auto"), ("   ", "auto"), ("ON", "on"), (" On ", "on"), ("Off", "off"), ("auto", "auto"),
+    ("ON", "on"), (" On ", "on"), ("Off", "off"), ("auto", "auto"), ("  AUTO\t", "auto"),
 ])
-def test_ml_mode_normalizes_case_and_blank(raw, expected):
-    assert mlmode.ml_mode({"SENTINEL_ML": raw}) == expected
+def test_ml_mode_normalizes_case_and_spaces_without_warning(raw, expected, caplog):
+    with caplog.at_level(logging.WARNING):
+        assert mlmode.ml_mode({"SENTINEL_ML": raw}) == expected
+    assert caplog.records == []
+
+
+def test_unset_or_empty_mode_is_a_quiet_auto(caplog):
+    with caplog.at_level(logging.WARNING):
+        assert mlmode.ml_mode({}) == "auto"
+        assert mlmode.ml_mode({"SENTINEL_ML": ""}) == "auto"
+    assert caplog.records == []
+
+
+def test_whitespace_only_mode_falls_back_to_auto_with_a_warning(caplog):
+    with caplog.at_level(logging.WARNING):
+        assert mlmode.ml_mode({"SENTINEL_ML": "   "}) == "auto"
+    assert "not auto|on|off" in caplog.text
 
 
 def test_ml_mode_reads_the_process_environment(monkeypatch):

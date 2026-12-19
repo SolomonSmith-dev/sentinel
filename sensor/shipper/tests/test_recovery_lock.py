@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import os
 import stat
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -27,6 +29,27 @@ def test_second_holder_times_out_while_first_holds(tmp_path):
         with pytest.raises(TimeoutError, match="recovery lock timeout"):
             with rl.recovery_lock(tmp_path, timeout=0.2):
                 pytest.fail("must not enter while the lock is held")
+
+
+def test_waiter_acquires_once_the_holder_releases(tmp_path):
+    entered, release, done = threading.Event(), threading.Event(), threading.Event()
+
+    def holder():
+        with rl.recovery_lock(tmp_path):
+            entered.set()
+            release.wait(10)
+        done.set()
+
+    thread = threading.Thread(target=holder, daemon=True)
+    thread.start()
+    assert entered.wait(10)
+    threading.Timer(0.3, release.set).start()
+    started = time.monotonic()
+    with rl.recovery_lock(tmp_path, timeout=10):  # blocks, retries, then gets it
+        waited = time.monotonic() - started
+    assert waited >= 0.2  # it really did wait for the holder
+    assert done.wait(10)
+    thread.join(10)
 
 
 def test_lock_is_reusable_after_release(tmp_path):
@@ -93,36 +116,54 @@ def test_start_ticks_for_a_missing_process_raises(monkeypatch):
 # --- handshake ---------------------------------------------------------------------
 
 @pytest.fixture
-def as_pid_one(monkeypatch):
-    """Pretend to be PID 1 in a container with a known boot id and start time."""
+def proc(monkeypatch):
+    """A fake /proc with a known boot id. Records which pids process_start_ticks is asked about."""
     fake_proc(monkeypatch, {BOOT_ID_PATH: "boot-aaaa\n"})
-    monkeypatch.setattr(rl, "process_start_ticks", lambda pid: "12345")
-    monkeypatch.setattr(os, "getpid", lambda: 1)
+    asked: list[int] = []
+
+    def start_ticks(pid: int) -> str:
+        asked.append(pid)
+        return "12345"
+
+    monkeypatch.setattr(rl, "process_start_ticks", start_ticks)
+    return asked
+
+
+def marker_file(state: Path, **override) -> None:
+    """A marker as the running container's shipper (PID 1) would have written it."""
+    marker = {"protocol": 1, "pid": 1, "start_ticks": "12345", "boot_id": "boot-aaaa", **override}
+    (state / "recovery-protocol.json").write_text(json.dumps(marker))
 
 
 def read_marker(state: Path) -> dict:
     return json.loads((state / "recovery-protocol.json").read_text())
 
 
-def test_handshake_roundtrip(tmp_path, as_pid_one):
+def test_write_handshake_records_this_process(tmp_path, proc):
     rl.write_handshake(tmp_path)
-    assert read_marker(tmp_path) == {"protocol": 1, "pid": 1, "start_ticks": "12345", "boot_id": "boot-aaaa"}
-    rl.check_handshake(tmp_path)  # does not raise
+    assert read_marker(tmp_path) == {"protocol": 1, "pid": os.getpid(), "start_ticks": "12345",
+                                     "boot_id": "boot-aaaa"}
+    assert proc == [os.getpid()]  # start ticks come from this process, not a hardcoded pid
 
 
-def test_handshake_file_is_private_and_leaves_no_temp_files(tmp_path, as_pid_one):
+def test_write_handshake_file_is_private_and_leaves_no_temp_files(tmp_path, proc):
     rl.write_handshake(tmp_path)
     marker = tmp_path / "recovery-protocol.json"
     assert stat.S_IMODE(marker.stat().st_mode) == 0o600
     assert [p.name for p in tmp_path.iterdir()] == ["recovery-protocol.json"]
 
 
-def test_handshake_is_replaced_not_appended(tmp_path, as_pid_one, monkeypatch):
+def test_write_handshake_replaces_an_existing_marker(tmp_path, proc, monkeypatch):
+    marker_file(tmp_path, start_ticks="stale")
     rl.write_handshake(tmp_path)
-    monkeypatch.setattr(rl, "process_start_ticks", lambda pid: "99999")
-    rl.write_handshake(tmp_path)
-    assert read_marker(tmp_path)["start_ticks"] == "99999"
+    assert read_marker(tmp_path)["start_ticks"] == "12345"
     assert len(list(tmp_path.iterdir())) == 1
+
+
+def test_check_accepts_the_container_init_process(tmp_path, proc):
+    marker_file(tmp_path)
+    rl.check_handshake(tmp_path)  # does not raise
+    assert proc == [1]  # it verifies PID 1, the running shipper, not the checking process
 
 
 @pytest.mark.parametrize("field,value", [
@@ -131,17 +172,14 @@ def test_handshake_is_replaced_not_appended(tmp_path, as_pid_one, monkeypatch):
     ("start_ticks", "11111"),
     ("boot_id", "boot-bbbb"),
 ])
-def test_handshake_rejects_each_mismatch(tmp_path, as_pid_one, field, value):
-    rl.write_handshake(tmp_path)
-    marker = read_marker(tmp_path)
-    marker[field] = value
-    (tmp_path / "recovery-protocol.json").write_text(json.dumps(marker))
+def test_check_rejects_each_mismatch(tmp_path, proc, field, value):
+    marker_file(tmp_path, **{field: value})
     with pytest.raises(ValueError, match="handshake mismatch"):
         rl.check_handshake(tmp_path)
 
 
-def test_handshake_rejects_a_marker_missing_a_field(tmp_path, as_pid_one):
-    rl.write_handshake(tmp_path)
+def test_check_rejects_a_marker_missing_a_field(tmp_path, proc):
+    marker_file(tmp_path)
     marker = read_marker(tmp_path)
     del marker["boot_id"]
     (tmp_path / "recovery-protocol.json").write_text(json.dumps(marker))
@@ -149,7 +187,7 @@ def test_handshake_rejects_a_marker_missing_a_field(tmp_path, as_pid_one):
         rl.check_handshake(tmp_path)
 
 
-def test_handshake_missing_or_corrupt_marker_fails_closed(tmp_path, as_pid_one):
+def test_check_missing_or_corrupt_marker_fails_closed(tmp_path, proc):
     with pytest.raises(FileNotFoundError):
         rl.check_handshake(tmp_path)
     (tmp_path / "recovery-protocol.json").write_text("{not json")
@@ -157,12 +195,9 @@ def test_handshake_missing_or_corrupt_marker_fails_closed(tmp_path, as_pid_one):
         rl.check_handshake(tmp_path)
 
 
-def test_handshake_from_a_different_process_is_rejected(tmp_path, monkeypatch):
-    """A marker written by a shipper that is not PID 1 can never match the running container."""
-    fake_proc(monkeypatch, {BOOT_ID_PATH: "boot-aaaa\n"})
-    monkeypatch.setattr(rl, "process_start_ticks", lambda pid: "12345")
-    monkeypatch.setattr(os, "getpid", lambda: 777)
+def test_marker_from_the_test_process_is_not_accepted_as_the_container(tmp_path, proc):
+    """The pytest process is not PID 1, so the marker it writes can never match the running container."""
+    assert os.getpid() != 1
     rl.write_handshake(tmp_path)
-    monkeypatch.setattr(os, "getpid", lambda: 1)
     with pytest.raises(ValueError, match="handshake mismatch"):
         rl.check_handshake(tmp_path)
