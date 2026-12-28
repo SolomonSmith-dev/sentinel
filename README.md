@@ -10,7 +10,7 @@
 ![React](https://img.shields.io/badge/React-20232A?logo=react&logoColor=61DAFB)
 ![Cloudflare Workers](https://img.shields.io/badge/Cloudflare-Workers%20%2B%20D1-F38020?logo=cloudflare&logoColor=white)
 
-Solo project, in production on my home server since October 2026. The dashboard at `sentinel.solomonsmith.dev` is private (Cloudflare Access, owner email login, JWT re-checked inside the Worker), so the screenshot below is from the local synthetic-data preview.
+Solo project, in production on my home server since October 2026. The dashboard is private (Cloudflare Access, owner email login, JWT re-checked inside the Worker), so the screenshot below is from the local synthetic-data preview.
 
 **What makes it hard**
 
@@ -101,7 +101,7 @@ See `ml/README.md` for why an isolation forest (no labels exist on a home LAN), 
 - **Bounded-memory capture.** Per-host state lives for one 10 s window, then is dropped. Hard caps (4096 hosts, 1024 dests and 1024 inbound sources per host, 262144 peer entries per window) stop spoofed MACs or addresses from growing memory. Distinct counts stay exact under a fixed 8 KiB per-host port bitset. See [`sensor/capture/README.md`](sensor/capture/README.md).
 - **Exact pcap replay tests.** The real binary runs against three deterministic fixtures (port scan, SYN flood, benign) and the counts are asserted exactly, not approximately. The parser is also tested at every truncation length of several frames.
 - **Defensive parsing.** All reads go through a bounds-checked cursor; VLAN/QinQ and IPv6 extension headers are handled with capped walks; windows are published atomically (`.tmp`, `fsync`, `rename`).
-- **Crash-safe ML loading for an old CPU.** The sensor host is a 2-core Core 2 Duo without SSE4.2, POPCNT or AVX. A numpy wheel using those instructions kills the interpreter with SIGILL at import, which cannot be caught in-process. In `auto` mode the shipper first runs the import and a tiny fit in a child process, and falls back to rules-only if it dies.
+- **Crash-safe ML loading for an old CPU.** The sensor host is an old 2-core x86-64 CPU without SSE4.2, POPCNT or AVX. A numpy wheel using those instructions kills the interpreter with SIGILL at import, which cannot be caught in-process. In `auto` mode the shipper first runs the import and a tiny fit in a child process, and falls back to rules-only if it dies.
 - **Calibrated anomaly score.** Raw isolation-forest scores shift on every retrain, so they are mapped to [0, 1] with the training median at 0.5 and the 99.9th percentile at 0.8. The alert threshold stays meaningful across nightly retrains. See [`ml/README.md`](ml/README.md).
 - **Idempotent gzip ingest with PII rejection.** The `Idempotency-Key` is the sha256 of the uncompressed body, which the Worker recomputes. Replays within 24 hours return `duplicate` and write nothing. Raw and decompressed size caps handle gzip bombs, and the PII check runs on both the raw body and the decoded JSON.
 - **Crash-safe shipping.** An on-disk queue with backoff removes a batch only after the API accepts it. Commit order in the pipeline is chosen so a crash replays work instead of losing it.
@@ -139,7 +139,9 @@ Cloud side (needs a Cloudflare account; free tier):
 
 ```sh
 cd api && npm ci
-npx wrangler d1 create sentinel        # put the id in wrangler.jsonc
+cp wrangler.example.jsonc wrangler.jsonc   # git-ignored; holds your real values
+npx wrangler d1 create sentinel            # put the id in wrangler.jsonc
+# edit wrangler.jsonc: replace every <PLACEHOLDER> (hostname, D1 id, Access team, AUD, owner email)
 npx wrangler d1 migrations apply sentinel --remote
 openssl rand -hex 32 | npx wrangler secret put SENTINEL_TOKEN
 cd ../dashboard && npm ci && npm run build
@@ -153,6 +155,8 @@ git clone https://github.com/SolomonSmith-dev/sentinel && cd sentinel
 mkdir -p ~/.config/sentinel && (umask 077; echo '<token>' > ~/.config/sentinel/token)
 ./deploy-sensor.sh --dry-run && ./deploy-sensor.sh
 ```
+
+`api/wrangler.jsonc` is git-ignored on purpose: it holds your Cloudflare identifiers and owner email. Only `api/wrangler.example.jsonc` is committed, and the tests read that one. Set `SENTINEL_API` on the sensor to your own dashboard hostname (see [`sensor/shipper/README.md`](sensor/shipper/README.md)).
 
 Kill switches: `docker compose -f sensor/docker-compose.yml down` on the sensor, or set the Worker var `INGEST_ENABLED=false`.
 

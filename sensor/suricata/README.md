@@ -1,6 +1,6 @@
 # Suricata on the sensor CPU
 
-The Core 2 Duo cannot start the upstream Suricata container's x86-64-v2
+The sensor's old CPU cannot start the upstream Suricata container's x86-64-v2
 runtime. Debian's binary package also pulls an SSE4.2-dependent DPDK library.
 The Dockerfile builds Suricata 8.0.7 from its SHA-256-checked source archive,
 using generic x86-64 C/Rust instructions and no DPDK or Hyperscan libraries.

@@ -17,7 +17,7 @@ harness: it uses the same code to train and evaluate.
   target: scans and floods are rare and sit far from normal traffic on at least
   one axis.
 - **Cheap.** Training on 100k rows takes seconds and scoring is a few tree
-  walks per window, which matters on a 2-core Core 2 Duo that also runs other
+  walks per window, which matters on a 2-core old x86-64 CPU that also runs other
   services. No GPU, no daemon, one joblib file.
 - **Rules already cover the known patterns.** The deterministic rules
   (flood, port_scan, geo, new device) catch the patterns we can name. The

@@ -1,5 +1,5 @@
-# Sentinel sensor stack for the sensor host (home-server: 2-core Core 2 Duo,
-# 7.5 GiB RAM, Debian 12, shared with other Docker stacks and Pi-hole).
+# Sentinel sensor stack for the sensor host (a low-power 2-core x86-64 box,
+# 7.5 GiB RAM, Debian 12, shared with other Docker stacks).
 #
 # Run from the repo root (this is what deploy-sensor.sh does):
 #   docker compose -f sensor/docker-compose.yml --env-file .env up -d --build

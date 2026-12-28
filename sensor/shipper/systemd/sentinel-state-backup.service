@@ -2,5 +2,7 @@
 Description=Back up Sentinel SQLite state to encrypted storage
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/python3 /home/solomon/scripts/sentinel-coordinated-backup.py sha256:1c566a273e30782514f1e6dc9359d83b511de5cdc1f7958ebd510167a1238c0d
+# Template: replace <USER> with the sensor host account and <SHIPPER_IMAGE_ID> with the
+# sha256 id of the shipper image to verify (see sensor/shipper/README.md).
+ExecStart=/usr/bin/python3 /home/<USER>/scripts/sentinel-coordinated-backup.py sha256:<SHIPPER_IMAGE_ID>
 RuntimeMaxSec=6h

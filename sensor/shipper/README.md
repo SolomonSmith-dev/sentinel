@@ -42,7 +42,7 @@ eve.json (tail) ──┘   (dev-xxxxxx)     └─ feature store (sqlite)  ├�
 
 | variable | default |
 |---|---|
-| `SENTINEL_API` | `https://sentinel.solomonsmith.dev` |
+| `SENTINEL_API` | the author's dashboard URL; set it to your own `https://<DASHBOARD_HOSTNAME>` |
 | `SENTINEL_TOKEN`, `SENTINEL_SALT` | required |
 | `SENTINEL_SENSOR_ID` | `sensor-01` |
 | `SENTINEL_WINDOWS_DIR` | `/var/lib/sentinel/windows` |
@@ -69,8 +69,8 @@ them into `.env`. Once provisioned, deploy or validate without reading `.env`:
 
 ## SENTINEL_ML
 
-The sensor is a 2009 Mac Mini (Core 2 Duo P8600: SSE4.1, no SSE4.2, no POPCNT,
-no AVX). If a numpy/scipy/sklearn wheel uses an instruction that CPU lacks, the
+The sensor is an old x86-64 machine (SSE4.1, no SSE4.2, no POPCNT, no AVX).
+If a numpy/scipy/sklearn wheel uses an instruction that CPU lacks, the
 interpreter dies with SIGILL at import, which cannot be caught in-process and
 would take the rules engine and shipping down with it. So only `mlcore.py` and
 `mlmode.py` (no numpy) are imported at startup; `model.py` is imported lazily.
@@ -94,7 +94,7 @@ Tests use small committed fixtures (`tests/fixtures/`) and fake secrets. The
 Docker image downloads the full geo and OUI tables at build time.
 
 numpy is pinned to 2.3.x on purpose. numpy 2.4 wheels require x86-64-v2
-(SSE4.2), and the sensor host's Core 2 Duo does not have it.
+(SSE4.2), and the sensor host's CPU does not have it.
 
 The configured ingest endpoint must use HTTPS, including local development. Plain HTTP, URL credentials, query strings and fragments are rejected before the shipper starts. This prevents accidentally sending the bearer token in cleartext.
 

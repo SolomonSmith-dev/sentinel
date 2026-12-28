@@ -1,5 +1,7 @@
 .env
 .dev.vars
+# Real Cloudflare deploy values; copy api/wrangler.example.jsonc to this name
+api/wrangler.jsonc
 node_modules/
 dist/
 build/
