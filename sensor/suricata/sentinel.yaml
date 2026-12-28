@@ -46,7 +46,7 @@ outputs:
   - file-store:
       enabled: no
 
-# One capture thread: the sensor host is a 2-core Core 2 Duo shared with other stacks.
+# One capture thread: the sensor host is a 2-core old x86-64 CPU shared with other stacks.
 af-packet:
   - interface: default
     threads: 1

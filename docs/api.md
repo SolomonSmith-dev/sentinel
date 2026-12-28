@@ -2,7 +2,7 @@
 
 Every component codes to this file. Change it only through the orchestrator.
 
-Origin: `https://sentinel.solomonsmith.dev`. One Worker serves the dashboard as static assets and everything under `/api/*`. Same origin, no CORS.
+Origin: `https://<DASHBOARD_HOSTNAME>` (the hostname in your `api/wrangler.jsonc`). One Worker serves the dashboard as static assets and everything under `/api/*`. Same origin, no CORS.
 
 Conventions
 - Timestamps are integer Unix seconds (UTC).

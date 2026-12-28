@@ -1,7 +1,7 @@
 """SENTINEL_ML = auto | on | off, and the import-safety probe.
 
 numpy/scipy/sklearn wheels can use instructions an old CPU lacks (the sensor's
-Core 2 Duo has SSE4.1 but no SSE4.2/POPCNT/AVX). That kills the interpreter
+CPU has SSE4.1 but no SSE4.2/POPCNT/AVX). That kills the interpreter
 with SIGILL at import, which cannot be caught in-process, so `auto` runs the
 import and a tiny fit in a child process first. No numpy import here.
 """

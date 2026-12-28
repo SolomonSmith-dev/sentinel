@@ -74,11 +74,11 @@ four C++ ctest suites pass. API typecheck, dashboard production build, Compose
 validation, shellcheck, and diff whitespace checks pass. Isolated Linux-container
 smoke tests pass for capture with only NET_RAW and the hardened non-root shipper.
 Cloud deployment verified 2026-10-31: migration 0003 applied and Worker version
-373c6d97-cd2c-4d61-97d1-518bfea7f826 deployed. Public endpoints, built assets, security
+`<WORKER_VERSION_ID_B>` deployed. Public endpoints, built assets, security
 headers, ETags/304, dashboard rendering without browser warnings/errors, and the
 scheduled snapshot refresh pass. Production ingest checks now pass using an explicitly approved replacement token,
 mounted read-only with the stable salt from owner-only server files outside the
-checkout. Capture and shipper are live on home-server; repeated real uploads,
+checkout. Capture and shipper are live on the sensor host; repeated real uploads,
 empty queue/quarantine, privacy scans, and credential recovery after restart pass.
 All 174 shipper tests pass, including mounted-credential error handling. Suricata 8.0.7 is deployed from SHA-256-checked source with generic x86-64
 instructions because prebuilt runtime/dependencies require unavailable
@@ -86,7 +86,7 @@ x86-64-v2/SSE4.2 instructions. All 52,939 ET Open rules load. The controlled
 SID 2100498 diagnostic reached the API and dashboard after final AC-KS tuning.
 The IDS uses about 1.3 GiB within a 1.5 GiB cap, with no swap, memory-pressure,
 or OOM events. All three services show zero automatic restarts. Dashboard version
-ce6e9794-8874-4d27-9d71-92ed506d5412 labels retained synthetic history alongside live data.
+`<WORKER_VERSION_ID_A>` labels retained synthetic history alongside live data.
 
 ### F1 (High): every unauthenticated or rejected request costs D1 writes; the rate limiter does not bound them
 - Where: `api/src/ingest.ts:85-110` (`logAttempt`, INSERT at line 103), called from `fail()` at line 132, including the 429 path at line 140. Indexes: `api/migrations/0001_init.sql:70,72` (two on `ingest_log`).
@@ -136,7 +136,7 @@ ce6e9794-8874-4d27-9d71-92ed506d5412 labels retained synthetic history alongside
 - Fixed: window or alert `ts` older than 8 days before `received_at` returns 400 `invalid_body`.
 
 ### F8 (Low): no security headers on the dashboard or API
-- Where: `api/wrangler.jsonc` (assets), no `_headers` file under `dashboard/public/`.
+- Where: `api/wrangler.example.jsonc` (assets), no `_headers` file under `dashboard/public/`.
 - What is wrong: no CSP, `X-Content-Type-Options`, `Referrer-Policy` or `frame-ancestors`. React escapes all text, so there is no known injection path, but nothing limits damage if one appears.
 - Proof: `curl -I` on the local Worker for `/` and `/api/metrics` showed none of these headers. Production headers were not checked.
 - Fix: add `dashboard/public/_headers` with a CSP (`default-src 'self'`) and the other three.
@@ -159,5 +159,5 @@ ce6e9794-8874-4d27-9d71-92ed506d5412 labels retained synthetic history alongside
 
 - Capture per-window caps are first-come: an attacker spoofing more than 4096 MACs in 10 s can crowd out real hosts; overflow is only logged.
 - `eve.json` is never rotated.
-- numpy is pinned to 2.3 for a Core 2 Duo host, untested on that CPU.
+- numpy is pinned to 2.3 for an old-CPU host, untested on that CPU.
 - Seed device hashes all start with `dev-5e0` (fix parked on branch `seed-hash-refresh`).
