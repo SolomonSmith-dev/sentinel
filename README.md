@@ -35,6 +35,7 @@ The replay tests run the real `sentinel-capture` binary against deterministic fi
 cmake -S sensor/capture -B build && cmake --build build -j
 ./build/sentinel-capture --pcap sensor/tests/fixtures/port_scan.pcap --out /tmp/windows   # one ndjson window, 2 hosts, 200 packets
 (cd dashboard && npm ci && npm run build)                                                       # the Worker serves dashboard/dist
+(cd api && cp wrangler.example.jsonc wrangler.jsonc)                                           # once: the git-ignored local config that wrangler reads
 cd api && npm ci && npm run migrate:local && npm run seed:local && npm run dev                 # Worker + D1 on localhost with 24 h of labeled seed data
 pip install -e sensor/shipper && python3 ml/train.py                                          # trains and evaluates the isolation forest on labeled synthetic traffic
 ```
@@ -142,6 +143,7 @@ cd api && npm ci
 cp wrangler.example.jsonc wrangler.jsonc   # git-ignored; holds your real values
 npx wrangler d1 create sentinel            # put the id in wrangler.jsonc
 # edit wrangler.jsonc: replace every <PLACEHOLDER> (hostname, D1 id, Access team, AUD, owner email)
+# and set the three namespace_id values to integers unique in your account
 npx wrangler d1 migrations apply sentinel --remote
 openssl rand -hex 32 | npx wrangler secret put SENTINEL_TOKEN
 cd ../dashboard && npm ci && npm run build
@@ -156,7 +158,7 @@ mkdir -p ~/.config/sentinel && (umask 077; echo '<token>' > ~/.config/sentinel/t
 ./deploy-sensor.sh --dry-run && ./deploy-sensor.sh
 ```
 
-`api/wrangler.jsonc` is git-ignored on purpose: it holds your Cloudflare identifiers and owner email. Only `api/wrangler.example.jsonc` is committed, and the tests read that one. Set `SENTINEL_API` on the sensor to your own dashboard hostname (see [`sensor/shipper/README.md`](sensor/shipper/README.md)).
+`api/wrangler.jsonc` is git-ignored on purpose: it holds your Cloudflare identifiers and owner email. Only `api/wrangler.example.jsonc` is committed, and the tests read that one. Set `SENTINEL_API` on the sensor to `https://<DASHBOARD_HOSTNAME>`, your own dashboard URL (see [`sensor/shipper/README.md`](sensor/shipper/README.md)).
 
 Kill switches: `docker compose -f sensor/docker-compose.yml down` on the sensor, or set the Worker var `INGEST_ENABLED=false`.
 

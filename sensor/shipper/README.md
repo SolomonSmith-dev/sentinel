@@ -113,6 +113,11 @@ fails if the running image differs from the approved digest. After any shipper
 image upgrade, review and update the service digest before expecting backups to
 run. The first scheduled execution has not been observed.
 
+`systemd/sentinel-state-backup.service` is a template. Before you install it on
+the sensor host, replace `<USER>` with the host account that owns the
+`scripts/` folder and `<SHIPPER_IMAGE_ID>` with the sha256 id of the approved
+shipper image.
+
 Queues may contain items already accepted by the time a snapshot is restored,
 and the API's deduplication and queue retention have bounded windows. Recovery
 validation never extracts or automatically sends queued telemetry: restore to
